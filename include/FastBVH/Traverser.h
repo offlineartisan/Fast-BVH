@@ -108,8 +108,9 @@ Intersection<Float, Primitive> Traverser<Float, Primitive, Intersector, Flags>::
 
     } else {  // Not a leaf
 
-      bool hitc0 = nodes[ni + 1].bbox.intersect(ray, bbhits, bbhits + 1);
-      bool hitc1 = nodes[ni + node.right_offset].bbox.intersect(ray, bbhits + 2, bbhits + 3);
+      bool hitc0 = nodes[ni + 1].bbox.intersect(ray, bbhits, bbhits + 1) && (bbhits[0] <= intersection.t);
+      bool hitc1 =
+          nodes[ni + node.right_offset].bbox.intersect(ray, bbhits + 2, bbhits + 3) && (bbhits[2] <= intersection.t);
 
       // Did we hit both nodes?
       if (hitc0 && hitc1) {

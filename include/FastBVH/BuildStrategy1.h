@@ -87,6 +87,17 @@ BVH<Float, Primitive> BuildStrategy<Float, 1>::operator()(Iterable<Primitive> pr
   std::vector<Node<Float>> build_nodes;
   build_nodes.reserve(primitives.size() * 2);
 
+  // Precompute primitive bounding boxes and centers once to avoid repeated converter calls.
+  std::vector<BBox<Float>> prim_boxes;
+  std::vector<Vector3<Float>> prim_centers;
+  prim_boxes.reserve(primitives.size());
+  prim_centers.reserve(primitives.size());
+  for (std::size_t i = 0; i < primitives.size(); ++i) {
+    auto box = converter(primitives[i]);
+    prim_centers.push_back(box.getCenter());
+    prim_boxes.push_back(box);
+  }
+
   while (todo.size() > 0) {
     auto bnode = todo.pop();
 
@@ -100,14 +111,20 @@ BVH<Float, Primitive> BuildStrategy<Float, 1>::operator()(Iterable<Primitive> pr
     node.right_offset = Untouched;
 
     // Calculate the bounding box for this node
-    auto bb = converter(primitives[start]);
-    auto bc = BBox<Float>(bb.getCenter());
+    Vector3<Float> bb_min = prim_boxes[start].min;
+    Vector3<Float> bb_max = prim_boxes[start].max;
+    Vector3<Float> bc_min = prim_centers[start];
+    Vector3<Float> bc_max = prim_centers[start];
 
     for (uint32_t p = start + 1; p < end; ++p) {
-      auto box = converter(primitives[p]);
-      bb.expandToInclude(box);
-      bc.expandToInclude(box.getCenter());
+      bb_min = FastBVH::min(bb_min, prim_boxes[p].min);
+      bb_max = FastBVH::max(bb_max, prim_boxes[p].max);
+      bc_min = FastBVH::min(bc_min, prim_centers[p]);
+      bc_max = FastBVH::max(bc_max, prim_centers[p]);
     }
+
+    BBox<Float> bb(bb_min, bb_max);
+    BBox<Float> bc(bc_min, bc_max);
 
     node.bbox = bb;
 
@@ -143,9 +160,10 @@ BVH<Float, Primitive> BuildStrategy<Float, 1>::operator()(Iterable<Primitive> pr
     // Partition the list of objects on this split
     uint32_t mid = start;
     for (uint32_t i = start; i < end; ++i) {
-      auto box = converter(primitives[i]);
-      if (box.getCenter()[split_dim] < split_coord) {
+      if (prim_centers[i][split_dim] < split_coord) {
         std::swap(primitives[i], primitives[mid]);
+        std::swap(prim_boxes[i], prim_boxes[mid]);
+        std::swap(prim_centers[i], prim_centers[mid]);
         ++mid;
       }
     }

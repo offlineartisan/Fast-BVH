@@ -68,14 +68,22 @@ Float dot(const Vector3<Float>& a, const Vector3<Float>& b) noexcept {
 //! \tparam Float The floating point type of the vector.
 template <typename Float>
 inline Vector3<Float> min(const Vector3<Float>& a, const Vector3<Float>& b) noexcept {
-  return Vector3<Float>{std::fmin(a.x, b.x), std::fmin(a.y, b.y), std::fmin(a.z, b.z)};
+  return Vector3<Float>{
+      (b.x < a.x) ? b.x : a.x,
+      (b.y < a.y) ? b.y : a.y,
+      (b.z < a.z) ? b.z : a.z,
+  };
 }
 
 //! Calculates all maximum values between two vectors.
 //! \tparam Float The floating point type of the vector.
 template <typename Float>
 inline Vector3<Float> max(const Vector3<Float>& a, const Vector3<Float>& b) noexcept {
-  return Vector3<Float>{std::fmax(a.x, b.x), std::fmax(a.y, b.y), std::fmax(a.z, b.z)};
+  return Vector3<Float>{
+      (b.x > a.x) ? b.x : a.x,
+      (b.y > a.y) ? b.y : a.y,
+      (b.z > a.z) ? b.z : a.z,
+  };
 }
 
 //! Computes the length of a vector.

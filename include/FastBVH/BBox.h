@@ -6,6 +6,10 @@
 #include <cstdint>
 #include <utility>
 
+#if defined(__SSE__)
+#include <xmmintrin.h>
+#endif
+
 namespace FastBVH {
 
 //! \brief Represents an axis-aligned bounding box.
@@ -89,46 +93,68 @@ struct BBox final {
 
 template <typename Float>
 bool BBox<Float>::intersect(const Ray<Float>& ray, Float* tnear, Float* tfar) const noexcept {
-  Float tmin = (min.x - ray.o.x) * ray.inv_d.x;
-  Float tmax = (max.x - ray.o.x) * ray.inv_d.x;
+  const Float tx0 = (min.x - ray.o.x) * ray.inv_d.x;
+  const Float tx1 = (max.x - ray.o.x) * ray.inv_d.x;
+  Float tmin = (tx0 > tx1) ? tx1 : tx0;
+  Float tmax = (tx0 > tx1) ? tx0 : tx1;
+
+  const Float ty0 = (min.y - ray.o.y) * ray.inv_d.y;
+  const Float ty1 = (max.y - ray.o.y) * ray.inv_d.y;
+  const Float tymin = (ty0 > ty1) ? ty1 : ty0;
+  const Float tymax = (ty0 > ty1) ? ty0 : ty1;
+
+  const Float tz0 = (min.z - ray.o.z) * ray.inv_d.z;
+  const Float tz1 = (max.z - ray.o.z) * ray.inv_d.z;
+  const Float tzmin = (tz0 > tz1) ? tz1 : tz0;
+  const Float tzmax = (tz0 > tz1) ? tz0 : tz1;
+
+  tmin = (tymin > tmin) ? tymin : tmin;
+  tmax = (tymax < tmax) ? tymax : tmax;
+  tmin = (tzmin > tmin) ? tzmin : tmin;
+  tmax = (tzmax < tmax) ? tzmax : tmax;
 
   if (tmin > tmax) {
-    std::swap(tmin, tmax);
-  }
-
-  Float tymin = (min.y - ray.o.y) * ray.inv_d.y;
-  Float tymax = (max.y - ray.o.y) * ray.inv_d.y;
-
-  if (tymin > tymax) {
-    std::swap(tymin, tymax);
-  }
-
-  if ((tmin > tymax) || (tymin > tmax)) {
     return false;
   }
-
-  tmin = std::fmax(tymin, tmin);
-  tmax = std::fmin(tymax, tmax);
-
-  Float tzmin = (min.z - ray.o.z) * ray.inv_d.z;
-  Float tzmax = (max.z - ray.o.z) * ray.inv_d.z;
-
-  if (tzmin > tzmax) {
-    std::swap(tzmin, tzmax);
-  }
-
-  if ((tmin > tzmax) || (tzmin > tmax)) {
-    return false;
-  }
-
-  tmin = std::fmax(tzmin, tmin);
-  tmax = std::fmin(tzmax, tmax);
 
   *tnear = tmin;
   *tfar = tmax;
 
   return true;
 }
+
+#if defined(__SSE__)
+template <>
+inline bool BBox<float>::intersect(const Ray<float>& ray, float* tnear, float* tfar) const noexcept {
+  const __m128 ro = _mm_set_ps(0.0f, ray.o.z, ray.o.y, ray.o.x);
+  const __m128 inv_d = _mm_set_ps(1.0f, ray.inv_d.z, ray.inv_d.y, ray.inv_d.x);
+  const __m128 bmin = _mm_set_ps(0.0f, min.z, min.y, min.x);
+  const __m128 bmax = _mm_set_ps(0.0f, max.z, max.y, max.x);
+
+  const __m128 t0 = _mm_mul_ps(_mm_sub_ps(bmin, ro), inv_d);
+  const __m128 t1 = _mm_mul_ps(_mm_sub_ps(bmax, ro), inv_d);
+
+  const __m128 tmin_v = _mm_min_ps(t0, t1);
+  const __m128 tmax_v = _mm_max_ps(t0, t1);
+
+  const __m128 tymin = _mm_shuffle_ps(tmin_v, tmin_v, _MM_SHUFFLE(1, 1, 1, 1));
+  const __m128 tzmin = _mm_shuffle_ps(tmin_v, tmin_v, _MM_SHUFFLE(2, 2, 2, 2));
+  const float tmin = _mm_cvtss_f32(_mm_max_ss(tzmin, _mm_max_ss(tymin, tmin_v)));
+
+  const __m128 tymax = _mm_shuffle_ps(tmax_v, tmax_v, _MM_SHUFFLE(1, 1, 1, 1));
+  const __m128 tzmax = _mm_shuffle_ps(tmax_v, tmax_v, _MM_SHUFFLE(2, 2, 2, 2));
+  const float tmax = _mm_cvtss_f32(_mm_min_ss(tzmax, _mm_min_ss(tymax, tmax_v)));
+
+  if (tmin > tmax) {
+    return false;
+  }
+
+  *tnear = tmin;
+  *tfar = tmax;
+
+  return true;
+}
+#endif
 
 template <typename Float>
 uint32_t BBox<Float>::maxDimension() const noexcept {
