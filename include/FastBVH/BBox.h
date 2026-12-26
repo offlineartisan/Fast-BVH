@@ -4,6 +4,7 @@
 #include <FastBVH/Vector3.h>
 
 #include <cstdint>
+#include <limits>
 #include <utility>
 
 #if defined(__SSE__)
@@ -93,25 +94,27 @@ struct BBox final {
 
 template <typename Float>
 bool BBox<Float>::intersect(const Ray<Float>& ray, Float* tnear, Float* tfar) const noexcept {
-  const Float tx0 = (min.x - ray.o.x) * ray.inv_d.x;
-  const Float tx1 = (max.x - ray.o.x) * ray.inv_d.x;
-  Float tmin = (tx0 > tx1) ? tx1 : tx0;
-  Float tmax = (tx0 > tx1) ? tx0 : tx1;
+  Float tmin = -std::numeric_limits<Float>::infinity();
+  Float tmax = std::numeric_limits<Float>::infinity();
 
-  const Float ty0 = (min.y - ray.o.y) * ray.inv_d.y;
-  const Float ty1 = (max.y - ray.o.y) * ray.inv_d.y;
-  const Float tymin = (ty0 > ty1) ? ty1 : ty0;
-  const Float tymax = (ty0 > ty1) ? ty0 : ty1;
+  auto update_slab = [&](Float bmin, Float bmax, Float ro, Float rd, Float inv_rd) noexcept -> bool {
+    if (rd == Float(0)) {
+      return (ro >= bmin) && (ro <= bmax);
+    }
+    const Float t0 = (bmin - ro) * inv_rd;
+    const Float t1 = (bmax - ro) * inv_rd;
+    const Float slab_min = (t0 < t1) ? t0 : t1;
+    const Float slab_max = (t0 > t1) ? t0 : t1;
+    if (slab_min > tmin) tmin = slab_min;
+    if (slab_max < tmax) tmax = slab_max;
+    return true;
+  };
 
-  const Float tz0 = (min.z - ray.o.z) * ray.inv_d.z;
-  const Float tz1 = (max.z - ray.o.z) * ray.inv_d.z;
-  const Float tzmin = (tz0 > tz1) ? tz1 : tz0;
-  const Float tzmax = (tz0 > tz1) ? tz0 : tz1;
-
-  tmin = (tymin > tmin) ? tymin : tmin;
-  tmax = (tymax < tmax) ? tymax : tmax;
-  tmin = (tzmin > tmin) ? tzmin : tmin;
-  tmax = (tzmax < tmax) ? tzmax : tmax;
+  if (!update_slab(min.x, max.x, ray.o.x, ray.d.x, ray.inv_d.x) ||
+      !update_slab(min.y, max.y, ray.o.y, ray.d.y, ray.inv_d.y) ||
+      !update_slab(min.z, max.z, ray.o.z, ray.d.z, ray.inv_d.z)) {
+    return false;
+  }
 
   if (tmin > tmax) {
     return false;
@@ -134,8 +137,14 @@ inline bool BBox<float>::intersect(const Ray<float>& ray, float* tnear, float* t
   const __m128 t0 = _mm_mul_ps(_mm_sub_ps(bmin, ro), inv_d);
   const __m128 t1 = _mm_mul_ps(_mm_sub_ps(bmax, ro), inv_d);
 
-  const __m128 tmin_v = _mm_min_ps(t0, t1);
-  const __m128 tmax_v = _mm_max_ps(t0, t1);
+  // When an axis-aligned ray lies on a slab face, 0 * +-inf produces NaN.
+  // Mask unordered lanes to [-inf, +inf] so the face-coincident slab neither
+  // falsely culls the box nor leaks NaN into tnear/tfar.
+  const __m128 ordered = _mm_cmpord_ps(t0, t1);
+  const __m128 neg_inf = _mm_set1_ps(-std::numeric_limits<float>::infinity());
+  const __m128 pos_inf = _mm_set1_ps(std::numeric_limits<float>::infinity());
+  const __m128 tmin_v = _mm_or_ps(_mm_and_ps(ordered, _mm_min_ps(t0, t1)), _mm_andnot_ps(ordered, neg_inf));
+  const __m128 tmax_v = _mm_or_ps(_mm_and_ps(ordered, _mm_max_ps(t0, t1)), _mm_andnot_ps(ordered, pos_inf));
 
   const __m128 tymin = _mm_shuffle_ps(tmin_v, tmin_v, _MM_SHUFFLE(1, 1, 1, 1));
   const __m128 tzmin = _mm_shuffle_ps(tmin_v, tmin_v, _MM_SHUFFLE(2, 2, 2, 2));
